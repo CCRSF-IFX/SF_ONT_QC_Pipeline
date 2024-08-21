@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Created on Tue Jun 25 14:58:47 2024
+
+@author: ccrsfifx
+"""
+
+import os
+import argparse
+import subprocess
+import pandas as pd
+import snakemake
+
+class SmartFormatter(argparse.HelpFormatter):
+    def _split_lines(self, text, width):
+        if text.startswith('R|'):
+            return text[2:].splitlines()
+        return argparse.HelpFormatter._split_lines(self, text, width)
+
+def parse_arguments(raw_args=None):
+    parser = argparse.ArgumentParser(description="Help to set up and run the ONT pipeline", formatter_class=SmartFormatter)
+    
+    parser.add_argument("fastq_path", metavar="rawdata", nargs='?', type=str, help="R|Path to unaligned directory")
+    parser.add_argument("pipeline", metavar="qc", nargs='?', type=str.lower, help="R|Pipeline to use:\nqc for QC analysis\ncdna for cDNA transcriptome\ndrna for direct RNA transcritome\nm6a for direct RNA m6A")
+    parser.add_argument("refgenome", metavar="hg38", nargs='?', type=str, help="R|Reference genome for the run\nhg38 for human\nmm10 for mouse")
+    parser.add_argument("dnarna", metavar="dna", nargs='?', type=str, help="R|DNA or direct RNA for the run\ndna for DNA including cDNA\nrna for direct RNA")
+    parser.add_argument("archive", metavar="all", nargs='?', type=str.lower, help="R|RawData to use:\npod5 for pod5only\nall for both pod5 and fastq")
+    
+    parser.add_argument("-p", "--projectname", metavar="projectname", type=str, help="Name of project. [Required]")
+    parser.add_argument("-b", "--basecalling", action="store_true", help="Include post run basecalling")
+    parser.add_argument("-n", "--dryrun", action="store_true", help="Dry run")
+    parser.add_argument("--rerun", action="store_true", help="Dry run then prompt for submitting jobs that need to be rerun")
+    parser.add_argument("--unlock", action="store_true", help="Unlock working directory")
+
+    return parser.parse_args(raw_args)
+
+def handle_dryrun():
+    snakemake.snakemake('Snakefile', unlock=True)
+    snakemake.snakemake('Snakefile', printshellcmds=True, dryrun=True)
+
+def handle_rerun():
+    handle_dryrun()
+    with open('config.py') as f:
+        print(f.read())
+    submit = input('Submit now? (y/n): ')
+    if submit.lower() == 'y':
+        subprocess.check_output('sbatch submit.sh', shell=True)
+        print("Submitted snakemake rerun in directory")
+
+def handle_unlock():
+    snakemake.snakemake('Snakefile', unlock=True)
+
+def handle_pipeline(args):
+    masterpath = "/mnt/ccrsf-active/SequencingFacility/R&D/Nanopore"
+    subprocess.check_output(f'cp {masterpath}/ONT_sample_tracking_backup.xlsx ONT_sample_tracking_decrypted.xlsx', shell=True)
+    
+    trackingsheet = "ONT_sample_tracking_decrypted.xlsx"
+    df = pd.read_excel(trackingsheet, sheet_name="DNA", dtype=str)
+    df['Experiment name'] = df['Experiment name'].str.strip().str.replace(' ', '')
+    df['Sample name'] = df['Sample name'].str.replace(' ', '')
+    
+    df_project = df.loc[df['Experiment name'] == args.projectname]
+    meta_file = f"{args.projectname}.metadata.txt"
+    meta_output = os.path.join(os.path.dirname(os.getcwd()), meta_file)
+    df_project.to_csv(meta_output, index=False)
+
+    with open("library.csv", "w") as OUT:
+        OUT.write("Sample_ID,Sample,run,path\n")
+        for sample in df_project['Sample name'].tolist():
+            sample_dir = os.path.join(args.fastq_path, sample)
+            runs = sorted([run for run in os.listdir(sample_dir) if "DS_Store" not in run])
+            for run in runs:
+                run_dir = os.path.join(sample_dir, run)
+                OUT.write(f"{sample},{sample},{run},{run_dir}\n")
+
+    work_path = os.getcwd()
+    sample_lib = "library.csv"
+    sample_info = pd.read_csv(sample_lib, sep=",")
+    samples = sample_info['Sample'].unique().tolist()
+
+    with open('config.py', 'w') as f:
+        f.write(f'rawdata="{args.fastq_path}"\n')
+        f.write(f'analysis="{work_path}"\n')
+        f.write(f'reference="{args.refgenome}"\n')
+        f.write(f'project_name="{args.projectname}"\n')
+        f.write(f'sample_name="library.csv"\n')
+        f.write(f'dna_rna="{args.dnarna}"\n')
+        f.write(f'archive="{args.archive}"\n')
+
+    snakefile = 'Snakefile_basecalling' if args.basecalling else 'Snakefile'
+    snakepath = f"{os.path.dirname(os.path.realpath(__file__))}/currentsnake/nanopore/qc/oel8"
+    subprocess.check_output(f'cp {snakepath}/{snakefile} Snakefile', shell=True)
+
+    print('Exiting now. Fill in additional information in config file, then rerun with run_snakemake.sh --rerun')
+
+def main(raw_args=None):
+    args = parse_arguments(raw_args)
+    if args.dryrun:
+        handle_dryrun()
+    elif args.rerun:
+        handle_rerun()
+    elif args.unlock:
+        handle_unlock()
+    elif None in [args.fastq_path, args.pipeline, args.refgenome]:
+        parse_arguments().print_help()
+    elif args.pipeline not in ['qc', 'cdna', 'drna', 'm6a']:
+        parse_arguments().print_help()
+        print("\nPlease enter a value that corresponds to a pipeline")
+    else:
+        handle_pipeline(args)
+
+if __name__ == '__main__':
+    main()

@@ -1,18 +1,329 @@
-# The main entry point of your workflow.
-# After configuring, running snakemake -n in a clone of this repository should successfully execute a dry-run of the workflow.
+import config
+import os
+import pandas as pd
 
+# Define paths
+nanoplot = "/mnt/nasapps/development/python/3.9.9/bin/NanoPlot"
+kraken2 = "/mnt/ccrsf-ifx/Software/tools/kraken2/2.0.7/bin/kraken2"
+kraken2db = "/mnt/ccrsf-ifx/RefGenomes/Kraken2/Kraken2_Complete_0120"
+multiqc = "/mnt/ccrsf-ifx/Software/tools/Anaconda/3.8/bin/multiqc"
+pythonpath = "/mnt/ccrsf-ifx/Software/scripts/.worktree/ontPipelineQumulo/bin/currentsnake/nanopore/qc/oel8/python_script"
+pythonscript = "/mnt/ccrsf-static/Analysis/chenx3/ONT_QC/workflow/scripts"
 
-report: "report/workflow.rst"
+# Configuration from config file
+rawdata = config.rawdata
+analysis_folder = config.analysis
+conf = config.dna_rna
+project_name = config.project_name
+oneup = os.path.dirname(analysis_folder)
+archive = config.archive
+kitname = config.kit_name
+bc = config.barcode
+copydir = "/mnt/ccrsf-ifx/Report_archive/report_archive_ont/2024"
 
-# Allow users to fix the underlying OS via singularity.
-singularity: "docker://continuumio/miniconda3"
+# Set appropriate configuration paths based on DNA/RNA
+conf = (
+    "/mnt/nasapps/development/dorado/0.7.2/models/dna_r10.4.1_e8.2_400bps_hac@v4.3.0"
+    if conf == "dna"
+    else "/mnt/ccrsf-ifx/Software/tools/Guppy/ont-guppy_gpu/data/rna_r9.4.1_70bps_hac_prom.cfg"
+)
 
+# Get sample and run paths
+samples = [
+    csv.split(".library.csv")[0]
+    for csv in os.listdir(analysis_folder)
+    if csv.endswith(".library.csv")
+]
+
+def get_paths():
+    paths = []
+    for sample in samples:
+        df = pd.read_csv(f"{analysis_folder}/{sample}.library.csv")
+        paths.extend([(sample, row['run'], row['path']) for _, row in df.iterrows()])
+    return paths
+
+all_runs = list(set(run for _, run, _ in get_paths()))
+
+def get_runpath(run):
+    for sample, r, path in get_paths():
+        if r == run:
+            return path
+
+def get_run_for_sample(sample):
+    paths = get_paths()
+    for s, r, _ in paths:
+        if s == sample:
+            return r
+    raise ValueError(f"No run found for sample '{sample}'.")
+
+def get_fastq(sample, run):
+    df = pd.read_csv(f"{analysis_folder}/{sample}.library.csv")
+    row = df[df['run'] == run].iloc[0]
+    path = row['path']
+    barcode = row['barcode']
+    if pd.isna(barcode):
+        return f"Basecalling/{run}/fastq/unclassified.fastq"
+    else:
+        return f"Basecalling/{run}/fastq/{kitname}_{barcode.lower()}.fastq"
+
+def get_barcode_lower(sample):
+    run = get_run_for_sample(sample)
+    df = pd.read_csv(f"{analysis_folder}/{sample}.library.csv")
+    barcode = df.set_index('run').at[run, 'barcode']
+    return barcode.lower() if pd.notna(barcode) else None
+
+def get_runnames(sample):
+    df = pd.read_csv(f"{analysis_folder}/{sample}.library.csv")
+    return df['run'].unique()
+
+all_sampleruns = [(sample, run) for sample in samples for run in get_runnames(sample)]
 
 rule all:
+    input: 
+        expand("{sample}.library.csv", sample=samples),
+        expand("Basecalling/{run}/basecall.bam", run=all_runs),
+        expand("Basecalling/{run}/sequencing_summary_{run}.txt", run=all_runs),
+        expand("Basecalling/{run}/fastq/barcoding_summary.txt", run=all_runs),
+        expand("Basecalling/{run}/{run}.tar", run=all_runs),
+        #expand("Sample_{sample}/{run}/sequencing_summary_{sample}_{run}.txt", zip, sample=[s for s, r in all_sampleruns], run=[r for s, r in all_sampleruns]),
+        expand("Sample_{sample}/{run}/{run}.pycoQC.html", zip, sample=[s for s, r in all_sampleruns], run=[r for s, r in all_sampleruns]),
+        expand("Sample_{sample}/{run}/{run}.fastq", zip, sample=[s for s, r in all_sampleruns], run=[r for s, r in all_sampleruns]),
+        expand("Sample_{sample}/{run}/nanoplot/{run}_Yield_By_Length.png", zip, sample=[s for s, r in all_sampleruns], run=[r for s, r in all_sampleruns]),
+        expand("Sample_{sample}/{sample}.fastq.gz", sample=samples),
+        expand("Sample_{sample}/nanoplot/{sample}_Yield_By_Length.png", sample=samples),
+        "pycoQC_report.xlsx",
+        "pycoQC_report.tsv",
+        expand("Sample_{sample}/{sample}.kraken.err", sample=samples), 
+        expand("Sample_{sample}/{sample}.kraken.krona.png", sample=samples), 
+        expand("Sample_{sample}/{sample}.kraken.krona.html", sample=samples),
+        "reads_report.csv",
+        "summary_nanoplot.csv", 
+        project_name + ".multiqc.html",
+        oneup + "/" + project_name + ".docx",
+        oneup + "/" + project_name + ".xlsx", 
+        oneup + "/" + project_name + "_email.docx",
+        "copy.complete",
+        oneup + "/" + "meta2json.complete"
+
+rule basecalling:
     input:
-        # The first rule should define the default target files
-        # Subsequent target rules can be specified below. They should start with all_*.
+        path=lambda wildcards: get_runpath(wildcards.run)
+    output:
+        bam="Basecalling/{run}/basecall.bam", summary="Basecalling/{run}/sequencing_summary_{run}.txt", md5="Basecalling/{run}/sequencing_summary_{run}.txt.md5"
+    params:
+        batch="--partition=gpu --nodes=1 --ntasks=8 --gres=gpu:v100:2 --time=96:00:00",
+		    barcode = bc
+    shell:
+        """
+        module load cuda
+		if [ "{params.barcode}" = "TRUE" ]; then 
+			/mnt/nasapps/development/dorado/0.7.2/bin/dorado basecaller --device cuda:all --min-qscore 9 --kit-name {kitname} {conf} {input.path}/pod5 > {output.bam}
+		else
+			/mnt/nasapps/development/dorado/0.7.2/bin/dorado basecaller --device cuda:all --min-qscore 9 {conf} {input.path}/pod5 > {output.bam}
+		fi
+        /mnt/nasapps/development/dorado/0.7.2/bin/dorado summary {output.bam} > {output.summary}
+        md5sum {output.summary} > {output.md5}
+        """
 
+rule demultiplex:
+    input:
+        bam="Basecalling/{run}/basecall.bam"
+    output:
+        bc_summary="Basecalling/{run}/fastq/barcoding_summary.txt"
+    params:
+        batch="--partition=norm --nodes=1 --ntasks=8 --time=96:00:00", outdir="Basecalling/{run}/fastq"
+    shell:
+        """
+        /mnt/nasapps/development/dorado/0.7.2/bin/dorado demux --output-dir {params.outdir} {input.bam} --no-classify --emit-fastq --emit-summary
+        """
 
-include: "rules/common.smk"
-include: "rules/other.smk"
+rule tar_run:
+    input:
+        path=lambda wildcards: get_runpath(wildcards.run)
+    output:
+        tar="Basecalling/{run}/{run}.tar", tarlog="Basecalling/{run}/tar_details.log"
+    params:
+        batch="--partition=norm --nodes=1 --ntasks=8 --time=96:00:00",
+    shell:
+        """
+        python {pythonscript}/tar_run_revised.py {input.path}
+        """
+
+rule extract_barcode_summary:
+    input:
+        summary="Basecalling/{run}/sequencing_summary_{run}.txt"
+    output:
+        extracted_summary="Sample_{sample}/{run}/sequencing_summary_{sample}_{run}.txt"
+    params:
+        batch="--partition=norm --nodes=1 --ntasks=8 --mem=120gb",
+        barcode=lambda wildcards: get_barcode_lower(wildcards.sample)
+    shell:
+        """
+        if [ "{params.barcode}" != "None" ] && [ -n "{params.barcode}" ]; then
+            (head -n 1 {input.summary} && grep {params.barcode} {input.summary}) > {output.extracted_summary}
+        else
+            cp {input.summary} {output.extracted_summary}
+        fi
+        """
+
+rule pycoqc:
+    input:
+        summary_file="Sample_{sample}/{run}/sequencing_summary_{sample}_{run}.txt"
+    output:
+        html_file="Sample_{sample}/{run}/{run}.pycoQC.html",
+        log_file="Sample_{sample}/{run}/{run}.pycoQC.log"
+    params:
+        batch="--partition=norm --nodes=1 --ntasks=8 --mem=120gb"
+    shell:
+        """
+        source /mnt/nasapps/development/python/anaconda3/3.9.13/bin/activate pycoqc;
+        pycoQC --min_pass_qual 9 -f {input.summary_file} -o {output.html_file} 2>{output.log_file}
+        """
+
+rule pycoqc_report:
+    input: expand("Sample_{sample}/{run}/{run}.pycoQC.html", zip, sample=samples, run=[get_run_for_sample(sample) for sample in samples])
+    output: "pycoQC_report.xlsx", "pycoQC_report.tsv"
+    params: batch="--partition=norm --nodes=1 --ntasks=8 --mem=120gb"
+    shell:
+        """
+        python {pythonscript}/pycoQC_report_revised.py {analysis_folder}
+        """
+
+rule cat_run:
+    input:
+        summaries=expand("Basecalling/{run}/fastq/barcoding_summary.txt", run=all_runs)
+    output:
+        merged_fastq="Sample_{sample}/{run}/{run}.fastq"
+    params: 
+        fastq=lambda wildcards: get_fastq(wildcards.sample, wildcards.run),
+        batch = "--partition=norm --nodes=1 --ntasks=8 --mem=120gb"
+    shell:
+        """
+        mkdir -p $(dirname {output.merged_fastq})
+        ln -sf {analysis_folder}/{params.fastq} {analysis_folder}/{output.merged_fastq}
+        """
+
+rule cat_sample:
+    input:
+        runs=lambda wildcards: [f"Sample_{wildcards.sample}/{run}/{run}.fastq" for run in get_runnames(wildcards.sample)]
+    output:
+        merged_sample_fastq="Sample_{sample}/{sample}.fastq.gz", 
+        md5="Sample_{sample}/{sample}.fastq.gz.md5"
+    params: 
+        batch = "--partition=norm --nodes=1 --ntasks=8 --mem=120gb"
+    shell:
+        """
+        cat {input.runs} | gzip -c > {output.merged_sample_fastq}
+        md5sum {output.merged_sample_fastq} > {output.md5}
+        """
+
+rule nanoplot_run:
+    input:
+        run_fastq="Sample_{sample}/{run}/{run}.fastq"
+    output:
+        nanoplot_png = "Sample_{sample}/{run}/nanoplot/{run}_Yield_By_Length.png"
+    params: batch = "--partition=norm --nodes=1 --ntasks=16 --mem=240gb", prefix="{run}_", nanoplot_dir="Sample_{sample}/{run}/nanoplot"
+    shell:
+        """
+        {nanoplot} -t 16 -o {params.nanoplot_dir} --minqual 0 --prefix {params.prefix} -f png --fastq {input.run_fastq} --plots kde
+        """
+
+rule nanoplot_sample:
+    input:
+        sample_fastq="Sample_{sample}/{sample}.fastq.gz"
+    output:
+        nanoplot_png="Sample_{sample}/nanoplot/{sample}_Yield_By_Length.png"
+    params: batch="--partition=norm --nodes=1 --ntasks=16 --mem=240gb", 
+           prefix="{sample}_", 
+           nanoplot_dir="Sample_{sample}/nanoplot"
+    shell:
+        """
+        {nanoplot} -t 16 -o {params.nanoplot_dir} --minqual 0 --prefix {params.prefix} -f png --fastq {input.sample_fastq} --plots kde
+        """
+
+rule kraken:
+    input: sample_fastq="Sample_{sample}/{sample}.fastq.gz"
+    output: 
+        err="Sample_{sample}/{sample}.kraken.err", 
+        krona="Sample_{sample}/{sample}.kraken.krona",
+        report="Sample_{sample}/{sample}.kraken.report.txt"
+    params: batch="--partition=norm --nodes=1 --ntasks=16 --mem=240gb --time=100:00:00", 
+           prefix="Sample_{sample}/{sample}.kraken"
+    shell: 
+        """
+        {kraken2} --threads 16 --db {kraken2db} --output {params.prefix} --report {output.report} {input.sample_fastq} 2> {output.err} && cut -f2,3 {output.krona} > {output.krona}
+        """
+
+rule krona:
+    input: "Sample_{sample}/{sample}.kraken.krona"
+    output: html="Sample_{sample}/{sample}.kraken.krona.html", 
+            png="Sample_{sample}/{sample}.kraken.krona.png"
+    params: batch="--partition=norm --nodes=1 --ntasks=4 --mem=120gb --time=100:00:00"
+    shell: 
+        """
+        module load KronaTools
+        /mnt/ccrsf-ifx/Software/tools/Krona/v2.7/bin/ktImportTaxonomy -c {input} -o {output.html}
+        /mnt/ccrsf-ifx/Software/tools/phantomjs/phantomjs-2.1.1-linux-x86_64/bin/phantomjs /mnt/ccrsf-ifx/Software/tools/phantomjs/phantomjs-2.1.1-linux-x86_64/examples/rasterize.js {output.html} {output.png}
+        """
+
+rule report_reads:
+    input: expand("Sample_{sample}/nanoplot/{sample}_Yield_By_Length.png", sample=samples),
+           expand("Sample_{sample}/{run}/nanoplot/{run}_Yield_By_Length.png", zip, sample=samples, run=[get_run_for_sample(sample) for sample in samples])
+    output: run_qc="reads_report.csv", sample_qc="summary_nanoplot.csv"
+    params: batch="--partition=norm --nodes=1 --ntasks=8 --mem=120gb --time=100:00:00"
+    shell:
+        """
+        export PATH=/mnt/ccrsf-ifx/Software/tools/Anaconda/3.6/install/bin/:$PATH
+        python {pythonscript}/nanopore_reads_revised.py . {output.run_qc} {output.sample_qc}
+        """
+
+rule multiqc:
+    input: expand("Sample_{sample}/{sample}.kraken.krona.html", sample=samples), "reads_report.csv"
+    output: project_name + ".multiqc.html"
+    params: batch="--partition=norm --nodes=1 --ntasks=16 --mem=240gb --time=100:00:00"
+    shell: "{multiqc} -f ./ -x \"Sample_*/20*\" --ignore-samples \"20*_*_*\"  -c /mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/nanopore/qc/config_multiQC_nanopore.yaml -n {output} -e snippy"
+
+rule meta2json:
+    input: multiqchtml=project_name + ".multiqc.html", 
+           metadata=oneup + "/" + project_name + ".metadata.txt"
+    output: oneup + "/" + "meta2json.complete"
+    params: batch="--partition=norm --nodes=1 --ntasks=4 --mem=8gb --time=100:00:00"
+    shell:
+        """
+        cd {oneup}; python {pythonscript}/run_meta2json_ont_revised.py -m {input.metadata} -af {project_name}  -p {project_name} -a {archive} --skipDME
+        if ls dm_register_directory.sh; then
+            echo "meta2json is completed" >{output}
+        fi
+        """
+
+rule report:
+    input: metadata=oneup + "/" + project_name + ".metadata.txt", 
+           runnanoplotfile="reads_report.csv", 
+           summaryfile="summary_nanoplot.csv", 
+           multiqcfile=project_name + ".multiqc.html",  
+           pycoqcfile="pycoQC_report.tsv"
+    output: doc=oneup + "/" + project_name + ".docx", 
+            excel=oneup + "/" + project_name + ".xlsx", 
+            email=oneup + "/" + project_name + "_email.docx"
+    params: batch="--partition=norm --nodes=1 --ntasks=4 --mem=4gb --time=100:00:00"
+    shell:
+        """
+        export PATH=/mnt/nasapps/development/python/3.7.1/bin:$PATH
+        python {pythonscript}/nanopore_wordreport_revised.py -m {input.metadata} -p {input.pycoqcfile} -r {input.runnanoplotfile} -s {input.summaryfile} -o {output.doc} -x {output.excel} -e {output.email}
+        """
+
+rule copy:
+    input: multiqcfile=project_name + ".multiqc.html",
+           doc=oneup + "/" + project_name + ".docx", 
+           excel=oneup + "/" + project_name + ".xlsx",
+           email=oneup + "/" + project_name + "_email.docx"
+    output: "copy.complete"
+    params: batch="--partition=norm --nodes=1 --ntasks=4 --mem=60gb --time=100:00:00"
+    shell: 
+        """
+        mkdir -p /mnt/ccrsf-ifx/Report_archive/report_archive_ont/{project_name}
+        cp {input.doc} /mnt/ccrsf-ifx/Report_archive/report_archive_ont/{project_name}/ && echo "copy {input.doc} successfully" >>{output}
+        cp {input.excel} /mnt/ccrsf-ifx/Report_archive/report_archive_ont/{project_name}/ && echo "copy {input.excel} successfully" >>{output}
+        cp {input.multiqcfile} /mnt/ccrsf-ifx/Report_archive/report_archive_ont/{project_name}/ && echo "copy {input.multiqcfile} successfully" >>{output}
+        cp {input.email} /mnt/ccrsf-ifx/Report_archive/report_archive_ont/{project_name}/ && echo "copy {input.email} successfully" >>{output}
+        """

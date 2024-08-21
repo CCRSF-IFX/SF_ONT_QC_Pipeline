@@ -1,0 +1,8 @@
+rawdata="library.csv"
+analysis="/mnt/ccrsf-static/nanopore/LuigiFerrucci_CS035919_ONT-76cDNA_013024/Analysis8/LuigiFerrucci_CS035919_ONT-76cDNA_013024"
+reference="hg38"
+project_name="LuigiFerrucci_CS035919_ONT-76cDNA_013024"
+sample_name="samples.library.csv"
+dna_rna="dna"
+kit_name="SQK-PCB114-24"
+archive="pod5"
