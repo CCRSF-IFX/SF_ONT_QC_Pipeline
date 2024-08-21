@@ -140,42 +140,42 @@ def handle_unaligned_samples(register_path, cmd_upload, Application):
     cmd_upload += f'dm_register_collection {register_rawpod5_path}.metadata.json /FNL_SF_Archive/{register_rawpod5_path}\n'
     if not os.path.exists(register_rawpod5_path):
         os.mkdir(register_rawpod5_path)
-        today = datetime.today().strftime('%Y-%m-%d')
-        create_flowcell_json(register_rawpod5_path, "pod5", "nanopore", today, "combined", Application)
+    today = datetime.today().strftime('%Y-%m-%d')
+    create_flowcell_json(register_rawpod5_path, "pod5", "nanopore", today, "combined", Application)
 
-        samplerun_in_metadata = read_sample_files()
-        for samplerun in samplerun_in_metadata:
-            samplename, runname = samplerun.split("|")
-        
-            register_sample_path = f'{register_rawpod5_path}/{samplename}'
-            cmd_upload += f'dm_register_collection {register_sample_path}.metadata.json /FNL_SF_Archive/{register_sample_path}\n'
-            if not os.path.exists(register_sample_path):
-                os.mkdir(register_sample_path)
-                create_sample_json(register_sample_path, samplename)
+    samplerun_in_metadata = read_sample_files()
+    for samplerun in samplerun_in_metadata:
+        samplename, runname = samplerun.split("|")
+    
+        register_sample_path = f'{register_rawpod5_path}/{samplename}'
+        cmd_upload += f'dm_register_collection {register_sample_path}.metadata.json /FNL_SF_Archive/{register_sample_path}\n'
+        if not os.path.exists(register_sample_path):
+            os.mkdir(register_sample_path)
+            create_sample_json(register_sample_path, samplename)
 
-            runfile_path = os.path.join(in_path, fproject, "Basecalling", runname, runname + ".tar")
-            if os.path.isfile(runfile_path) and os.path.isfile(runfile_path + ".md5"):
-                register_run_path = f'{register_sample_path}/{runname}.tar'
-                subprocess.run(['ln', '-sf', runfile_path, register_run_path], check=True)
-                subprocess.run(['ln', '-sf', runfile_path + '.md5', register_run_path + '.md5'], check=True)               
-                create_object_json(register_sample_path, runname, "raw") 
-                rawfilelist += f"{register_run_path}\n"
-                rawfilelist += f"{register_run_path}.md5\n"                
-            else:
-                print(f"{runfile_path} is not exist, please check the path and file")
-        
-            runfile_summary_path = os.path.join(in_path, fproject, "Basecalling", runname, f'sequencing_summary_{runname}.txt')
-            if os.path.isfile(runfile_summary_path) and os.path.isfile(runfile_summary_path + ".md5"):
-                register_run_summary_path = f'{register_sample_path}/sequencing_summary_{runname}.txt'
-                subprocess.run(['ln', '-sf', runfile_summary_path, register_run_summary_path], check=True)
-                subprocess.run(['ln', '-sf', runfile_summary_path + ".md5", register_run_summary_path + ".md5"], check=True)               
-                create_object_json(register_sample_path, runname, "summary") 
-                rawfilelist += f"{register_run_summary_path}\n"
-                rawfilelist += f"{register_run_summary_path}.md5\n"                
-            else:
-                print(f"{runfile_path} is not exist, please check the path and file")
+        runfile_path = os.path.join(in_path, fproject, "Basecalling", runname, runname + ".tar")
+        if os.path.isfile(runfile_path) and os.path.isfile(runfile_path + ".md5"):
+            register_run_path = f'{register_sample_path}/{runname}.tar'
+            subprocess.run(['ln', '-sf', runfile_path, register_run_path], check=True)
+            subprocess.run(['ln', '-sf', runfile_path + '.md5', register_run_path + '.md5'], check=True)               
+            create_object_json(register_sample_path, runname, "raw") 
+            rawfilelist += f"{register_run_path}\n"
+            rawfilelist += f"{register_run_path}.md5\n"                
+        else:
+            print(f"{runfile_path} is not exist, please check the path and file")
+    
+        runfile_summary_path = os.path.join(in_path, fproject, "Basecalling", runname, f'sequencing_summary_{runname}.txt')
+        if os.path.isfile(runfile_summary_path) and os.path.isfile(runfile_summary_path + ".md5"):
+            register_run_summary_path = f'{register_sample_path}/sequencing_summary_{runname}.txt'
+            subprocess.run(['ln', '-sf', runfile_summary_path, register_run_summary_path], check=True)
+            subprocess.run(['ln', '-sf', runfile_summary_path + ".md5", register_run_summary_path + ".md5"], check=True)               
+            create_object_json(register_sample_path, runname, "summary") 
+            rawfilelist += f"{register_run_summary_path}\n"
+            rawfilelist += f"{register_run_summary_path}.md5\n"                
+        else:
+            print(f"{runfile_path} is not exist, please check the path and file")
 
-        cmd_upload = handle_fastq_combination(register_path, cmd_upload, rawfilelist, Application)
+    cmd_upload = handle_fastq_combination(register_path, cmd_upload, rawfilelist, Application)
     
     return cmd_upload
 
