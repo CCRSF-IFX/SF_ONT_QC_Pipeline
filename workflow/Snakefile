@@ -148,7 +148,7 @@ rule tar_run:
         batch="--partition=norm --nodes=1 --ntasks=8 --time=96:00:00",
     shell:
         """
-        python {pythonscript}/tar_run_revised.py {input.path}
+        python {pythonscript}/tar_run.py {input.path}
         """
 
 rule extract_barcode_summary:
@@ -188,7 +188,7 @@ rule pycoqc_report:
     params: batch="--partition=norm --nodes=1 --ntasks=8 --mem=120gb"
     shell:
         """
-        python {pythonscript}/pycoQC_report_revised.py {analysis_folder}
+        python {pythonscript}/pycoQC_report.py {analysis_folder}
         """
 
 rule cat_run:
@@ -276,7 +276,7 @@ rule report_reads:
     shell:
         """
         export PATH=/mnt/ccrsf-ifx/Software/tools/Anaconda/3.6/install/bin/:$PATH
-        python {pythonscript}/nanopore_reads_revised.py . {output.run_qc} {output.sample_qc}
+        python {pythonscript}/nanopore_reads.py . {output.run_qc} {output.sample_qc}
         """
 
 rule multiqc:
@@ -292,7 +292,7 @@ rule meta2json:
     params: batch="--partition=norm --nodes=1 --ntasks=4 --mem=8gb --time=100:00:00"
     shell:
         """
-        cd {oneup}; python {pythonscript}/run_meta2json_ont_revised.py -m {input.metadata} -af {project_name}  -p {project_name} -a {archive} --skipDME
+        cd {oneup}; python {pythonscript}/run_meta2json.py -m {input.metadata} -af {project_name}  -p {project_name} -a {archive} --skipDME
         if ls dm_register_directory.sh; then
             echo "meta2json is completed" >{output}
         fi
@@ -311,7 +311,7 @@ rule report:
     shell:
         """
         export PATH=/mnt/nasapps/development/python/3.7.1/bin:$PATH
-        python {pythonscript}/nanopore_wordreport_revised.py -m {input.metadata} -p {input.pycoqcfile} -r {input.runnanoplotfile} -s {input.summaryfile} -o {output.doc} -x {output.excel} -e {output.email}
+        python {pythonscript}/nanopore_wordreport.py -m {input.metadata} -p {input.pycoqcfile} -r {input.runnanoplotfile} -s {input.summaryfile} -o {output.doc} -x {output.excel} -e {output.email}
         """
 
 rule copy:
