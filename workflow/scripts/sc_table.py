@@ -1,49 +1,54 @@
 import json
+import os
 import pandas as pd
 from bs4 import BeautifulSoup
 
-
-samples = [
-    csv.split(".library.csv")[0]
-    for csv in os.listdir(analysis_folder)
-    if csv.endswith(".library.csv")
-]
-
-for sample in samples:
-    config_stats_path = f'Sample_{sample}/{sample}/config_stats.json'
-
-# Load config_stats.json file
-#config_stats_path = '/mnt/ccrsf-static/nanopore/AlexClark_CS036883_ONT-2SCell_053024/Analysis1/AlexClark_CS036883_ONT-2SCell_053024/Sample_AC_1/AC_1/config_stats.json'
-
+def load_config_stats(config_stats_path):
     with open(config_stats_path, 'r') as json_file:
-        config_stats = json.load(json_file)
+        return json.load(json_file)
 
-    # Calculate full length reads and percentage
+def parse_html_report(html_file_path):
+    with open(html_file_path, 'r', encoding='utf-8') as file:
+        html_content = file.read()
+
+    soup = BeautifulSoup(html_content, 'html.parser')
+    section = soup.find_all('section')
+
+    for sec in section:
+        if "Single cell sample summary" in str(sec):
+            table = sec.find('table')
+            if table:
+                rows = table.find('tbody').find_all('tr')
+                for row in rows:
+                    columns = row.find_all('td')
+                    sample_id = row.find('th').text.strip()
+                    reads = columns[0].text.strip()
+                    cells = columns[1].text.strip()
+                    genes = columns[2].text.strip()
+                    transcripts = columns[3].text.strip()
+                return genes, transcripts
+    return None, None
+
+def process_sample(sample, analysis_folder):
+    config_stats_path = f'{analysis_folder}/Sample_{sample}/{sample}/config_stats.json'
+    config_stats = load_config_stats(config_stats_path)
+
     full_length_reads = config_stats["full_length"]
     total_reads = config_stats["reads"]
     pct_full_length_reads = (full_length_reads / total_reads) * 100
 
-    read_tags_file = f'Sample_{sample}/{sample}/read_tags.tsv'
-
-    # Load the read_tags.tsv file
+    read_tags_file = f'{analysis_folder}/Sample_{sample}/{sample}/read_tags.tsv'
     read_tags_df = pd.read_csv(read_tags_file, sep='\t')
 
-    # Calculate Cell specific reads
     cell_specific_reads = read_tags_df[
         (read_tags_df['corrected_barcode'].notna()) &
         (read_tags_df['corrected_umi'].notna())
     ].shape[0]
 
-    # Calculate Pct cell specific reads
-    pct_cell_specific_reads = (cell_specific_reads / total_reads) * 100
-
-    # Estimate number of cells
+    pct_cell_specific_reads = (cell_specific_reads / full_length_reads) * 100
     estimated_number_of_cells = read_tags_df['corrected_barcode'].nunique()
-
-    # Calculate Mean Reads per Cell
     mean_reads_per_cell = cell_specific_reads / estimated_number_of_cells
 
-    # Calculate Cell specific reads Mapped to Genome (with chr, start, and end)
     cell_specific_reads_mapped_to_genome = read_tags_df[
         (read_tags_df['corrected_barcode'].notna()) &
         (read_tags_df['corrected_umi'].notna()) &
@@ -52,63 +57,45 @@ for sample in samples:
         (read_tags_df['end'].notna())
     ].shape[0]
 
-    # Group by corrected_barcode and calculate the number of unique genes per cell
     genes_per_cell = read_tags_df[read_tags_df['gene'] != '-'].groupby('corrected_barcode')['gene'].nunique()
-
-    # Calculate Median Genes per Cell
     median_genes_per_cell = genes_per_cell.median()
-
-    # Calculate Mean Genes per Cell
     mean_genes_per_cell = genes_per_cell.mean()
 
-    # Calculate Total Genes Detected
-    #total_genes_detected = read_tags_df[read_tags_df['gene'] != '-']['gene'].nunique()
+    html_file_path = f'{analysis_folder}/Sample_{sample}/wf-single-cell-report.html'
+    total_genes_detected, total_transcripts_detected = parse_html_report(html_file_path)
 
-    #total_transcripts_detected = read_tags_df[read_tags_df['transcript'] != '-']['transcript'].nunique()
+    return {
+        'Sample': sample,
+        'Full length reads': full_length_reads,
+        'Pct full length reads': pct_full_length_reads,
+        'Cell specific reads': cell_specific_reads,
+        'Pct cell specific reads': pct_cell_specific_reads,
+        'Estimated Number of Cells': estimated_number_of_cells,
+        'Mean Reads per Cell': mean_reads_per_cell,
+        'Cell specific reads Mapped to Genome': cell_specific_reads_mapped_to_genome,
+        'Median Genes per Cell': median_genes_per_cell,
+        'Mean Genes per Cell': mean_genes_per_cell,
+        'Total Genes Detected': total_genes_detected,
+        'Total Transcripts Detected': total_transcripts_detected
+    }
 
+def main(analysis_folder, output_csv):
+    samples = [
+        csv.split(".library.csv")[0]
+        for csv in os.listdir(analysis_folder)
+        if csv.endswith(".library.csv")
+    ]
 
-    # Load the HTML file
-    html_file_path = f'Sample_{sample}/wf-single-cell-report.html'
+    results = []
+    for sample in samples:
+        sample_data = process_sample(sample, analysis_folder)
+        results.append(sample_data)
 
-    with open(html_file_path, 'r', encoding='utf-8') as file:
-        html_content = file.read()
+    df = pd.DataFrame(results)
+    df.to_csv(f'{analysis_folder}/{output_csv}', index=False)
+    print(f'Results have been saved to {output_csv}')
 
-    # Parse the HTML content with BeautifulSoup
-    soup = BeautifulSoup(html_content, 'html.parser')
-
-    # Find the section containing the "Single cell sample summary" text
-    section = soup.find_all('section')#, string=lambda text: text and "Single cell sample summary" in text)
-
-    # If the section is found, proceed to extract the table data
-    for sec in section:
-        # Locate the table within the identified section
-        if "Single cell sample summary" in str(sec):
-            table = sec.find('table')
-            
-            if table:
-                rows = table.find('tbody').find_all('tr')
-
-                # Prepare to store the extracted data
-                data = []
-
-                # Loop through the rows and extract the relevant data
-                for row in rows:
-                    columns = row.find_all('td')
-                    sample_id = row.find('th').text.strip()
-                    reads = columns[0].text.strip()
-                    cells = columns[1].text.strip()
-                    genes = columns[2].text.strip()
-                    transcripts = columns[3].text.strip()
-
-    # Display results
-    print(f"Full length reads: {full_length_reads}")
-    print(f"Pct full length reads: {pct_full_length_reads:.2f}%")
-    print(f"Cell specific reads: {cell_specific_reads}")
-    print(f"Pct cell specific reads: {pct_cell_specific_reads:.2f}%")
-    print(f"Estimated Number of Cells: {estimated_number_of_cells}")
-    print(f"Mean Reads per Cell: {mean_reads_per_cell:.2f}")
-    print(f"Cell specific reads Mapped to Genome: {cell_specific_reads_mapped_to_genome}")
-    print(f"Median Genes per Cell: {median_genes_per_cell}")
-    print(f"Mean Genes per Cell: {mean_genes_per_cell:.2f}")
-    print(f"Total Genes Detected: {genes}")
-    print(f"Total Transcripts Detected: {transcripts}")
+if __name__ == "__main__":
+    analysis_folder = '/mnt/ccrsf-static/nanopore/RobertKreitman_CS036272_ONT-6SCell_082324/Analysis0/RobertKreitman_CS036272_ONT-6SCell_082324'
+    output_csv = 'summary_results.csv'
+    main(analysis_folder, output_csv)
