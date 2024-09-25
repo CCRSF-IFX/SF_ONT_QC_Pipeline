@@ -7,4 +7,4 @@
 #SBATCH --no-requeue
 
 export PATH=/mnt/nasapps/development/python/3.7.1/bin:$PATH
-snakemake --jobname 's.{jobid}.{rulename}' -k --stats snakemake.stats --rerun-incomplete --restart-times 4 -j 300 --cluster 'sbatch {params.batch}'  >&  snakemake.log
+snakemake --jobname 's.{jobid}.{rulename}' -k --stats snakemake.stats --rerun-incomplete --restart-times 4 -j 300 --stats pipeline_stats.json --cluster 'sbatch {params.batch}'  >&  snakemake.log
