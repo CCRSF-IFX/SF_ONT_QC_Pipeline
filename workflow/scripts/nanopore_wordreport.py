@@ -218,24 +218,114 @@ def format_excel_sheet(writer, sheet_name, df):
     for col_num, value in enumerate(df.columns.values):
         worksheet.write(0, col_num, value, header_format)
 
+def write_qc_metrics_per_flowcell(df_summary, df_meta, project_name, sampleid, report_folder):
+    """Write processed QC metrics per flowcell to the tracking sheet."""
+    master_flowcell = os.path.join(report_folder, "processed_ccrsfifx_ONT_perFlowcell.csv")
+    
+    with open(master_flowcell, 'r') as ck:
+        ckk = ck.read()
+
+    find = 0
+    df_perSample = df_summary.copy()
+    df_perSample["Sample name"] = df_perSample["Samples"]
+    df_perSample.insert(0, "Experiment name", project_name)
+
+    # Process metadata
+    df_meta['Est. bases (GB)'] = pd.to_numeric(df_meta['Est. bases (GB)'].astype(str).str.replace(' ', ''))
+    df_meta_sample = df_meta.copy()
+
+    df_meta_sample_sum = df_meta_sample.groupby(['Experiment name', 'Sample name']).agg({
+        '# reads (million)': 'sum',
+        'Est. bases (GB)': 'sum',
+        'Load_Number': 'max'
+    }).reset_index()
+
+    columns_to_drop = ['Load_Number', '# reads (million)', 'Est. bases (GB)']
+    df_meta_sample = df_meta_sample.drop(columns=columns_to_drop, axis=1)
+    df_meta_dedup = df_meta_sample.drop_duplicates(subset=['Experiment name', 'Sample name'])
+
+    df_meta_dedup_merge = pd.merge(df_meta_dedup, df_meta_sample_sum, on=['Experiment name', 'Sample name'], how='inner')
+
+    new_order = ['Experiment name', 'Sample name', '# reads (million)', 'Est. bases (GB)', 'Load_Number', 'Run_ID', 'NAS request',
+                 'Principale Investigator', 'Lab contact', 'Bioinformatis contact', 'Sequencing kit', 'Run start date', 'Application',
+                 'Seq kit ID', 'Input amount (ng)', 'Flowcell ID', 'FC product code', '# Active pores (FC QC)', 
+                 '# Active pores (beginning of run)', 'Run duration (hrs)', 'Run end date', '# Active pores (end of run)', 
+                 'Base called Gb', 'Run report (link)', 'Note', 'Comment']
+
+    missing_columns = [col for col in new_order if col not in df_meta_dedup_merge.columns]
+
+    if missing_columns:
+        print(f"Warning: The following columns are missing from df_meta_dedup_merge: {missing_columns}")
+        for col in missing_columns:
+            df_meta_dedup_merge[col] = pd.NA
+
+    df_meta_dedup_merge2 = df_meta_dedup_merge[new_order]
+    merged_df = pd.merge(df_perSample, df_meta_dedup_merge2, on=['Experiment name', 'Sample name'], how='inner')
+
+    # Check if project name or sample id already exist
+    if project_name in ckk:
+        for s in sampleid:
+            if f"{project_name},{s}" in ckk:
+                find = 1
+            else:
+                find = 0
+    else:
+        find = 0
+
+    if find == 0:
+        with open(master_flowcell, 'a') as f:
+            f.write('\n')
+        merged_df.to_csv(master_flowcell, index=False, mode='a', header=False)
+
+def write_qc_metrics_per_load(df_nanoplot, df_meta, project_name, sampleid, report_folder):
+    """Write processed QC metrics per load to the tracking sheet."""
+    master_load = os.path.join(report_folder, "processed_ccrsfifx_ONT_perLoad.csv")
+
+    with open(master_load, 'r') as cl:
+        clk = cl.read()
+
+    find = 0
+    df_perLoad = df_nanoplot.copy()
+    df_perLoad.insert(0, "Experiment name", project_name)
+
+    df_meta_new = df_meta.copy()
+    df_meta_new['Samples'] = df_meta_new['Sample name'] + "|" + df_meta_new['Run_ID']
+
+    merged_df_load = pd.merge(df_perLoad, df_meta_new, on=['Experiment name', 'Samples'], how='inner')
+
+    # Check if project name or sample id already exist
+    if project_name in clk:
+        for s in sampleid:
+            if f"{project_name},{s}" in clk:
+                find = 1
+            else:
+                find = 0
+    else:
+        find = 0
+
+    if find == 0:
+        with open(master_load, 'a') as f:
+            f.write('\n')
+        merged_df_load.to_csv(master_load, index=False, mode='a', header=False)
+
 def main():
-    # Keep the good practics
+    # Keep the good practices
     meta_file = args.meta_file
     summary_file = args.summary_file
     output_excel = args.output_excel
     pycoqc_file = args.pycoqc_file
     nanoplot_file = args.nanoplot_file  
     output_doc = args.output_doc
-    output_email = args.output_email    
+    output_email = args.output_email
+    meta_file = "/mnt/ccrsf-static/nanopore/LuigiFerrucci_CS035919_ONT-76cDNA_013024/Analysis5/LuigiFerrucci_CS035919_ONT-76cDNA_013024.metadata.txt"
+    summary_file = "summary_nanoplot.csv"
+    output_excel = "/mnt/ccrsf-static/nanopore/LuigiFerrucci_CS035919_ONT-76cDNA_013024/Analysis5/LuigiFerrucci_CS035919_ONT-76cDNA_013024.xlsx"
+    pycoqc_file = "pycoQC_report.tsv"
+    nanoplot_file = "reads_report.csv"  
+    output_doc = "/mnt/ccrsf-static/nanopore/LuigiFerrucci_CS035919_ONT-76cDNA_013024/Analysis5/LuigiFerrucci_CS035919_ONT-76cDNA_013024.docx"
+    output_email = "/mnt/ccrsf-static/nanopore/LuigiFerrucci_CS035919_ONT-76cDNA_013024/Analysis5/LuigiFerrucci_CS035919_ONT-76cDNA_013024_email.docx"
 
-    # meta_file = "/mnt/ccrsf-static/nanopore/LuigiFerrucci_CS035919_ONT-76cDNA_013024/Analysis5/LuigiFerrucci_CS035919_ONT-76cDNA_013024.metadata.txt"
-    # summary_file = "summary_nanoplot.csv"
-    # output_excel = "/mnt/ccrsf-static/nanopore/LuigiFerrucci_CS035919_ONT-76cDNA_013024/Analysis5/LuigiFerrucci_CS035919_ONT-76cDNA_013024.xlsx"
-    # pycoqc_file = "pycoQC_report.tsv"
-    # nanoplot_file = "reads_report.csv"  
-    # output_doc = "/mnt/ccrsf-static/nanopore/LuigiFerrucci_CS035919_ONT-76cDNA_013024/Analysis5/LuigiFerrucci_CS035919_ONT-76cDNA_013024.docx"
-    # output_email = "/mnt/ccrsf-static/nanopore/LuigiFerrucci_CS035919_ONT-76cDNA_013024/Analysis5/LuigiFerrucci_CS035919_ONT-76cDNA_013024_email.docx"
-    
+
     rawdata, project_name, library, reference = load_configuration()
 
     samplerun, samplepath, run_total = read_sample_files()
@@ -243,7 +333,6 @@ def main():
 
     meta_info = {"pi": "", "lc": "", "bc": "", "app": "", "nas": "", "sampleInMeta": 0}
     if os.path.exists(meta_file):
-        # meta_info.update({"pi": "PI_NAME", "lc": "LC_NAME", "bc": "BC_NAME", "app": "SEQUENCING_TYPE", "nas": "NAS"}) 
         metadata_df, sampleInMeta, date = read_metadata(meta_file)
         meta_info.update({
             "pi": metadata_df.iloc[0].get('Principale Investigator', ''),
@@ -256,6 +345,9 @@ def main():
     else:
         date = time.strftime("%x")
 
+    df_summary = pd.read_csv(summary_file)
+    df_nanoplot = pd.read_csv(nanoplot_file)
+    
     mean_read_length, number_of_reads, read_length_n50, read_quality = process_summary_file(summary_file)
     qc_metrics = {
         "mean_read_length": mean_read_length,
@@ -267,6 +359,11 @@ def main():
     update_document_with_run_info(output_doc, meta_info, run_info, qc_metrics, run_info['sample_count'], date, project_name, reference)
     update_email_document(output_email, meta_info, run_info, qc_metrics, run_info['sample_count'], project_name)
     write_excel_report(output_excel, meta_file, pycoqc_file, nanoplot_file, summary_file)
+
+    # Call functions for tracking sheets
+    #report_folder = "/mnt/ccrsf-ifx/Report_archive/report_archive_ont"
+    #write_qc_metrics_per_flowcell(df_summary, metadata_df, project_name, run_info['sampleid'], report_folder)
+    #write_qc_metrics_per_load(df_nanoplot, metadata_df, project_name, run_info['sampleid'], report_folder)
 
 if __name__ == "__main__":
     main()
