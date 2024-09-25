@@ -317,14 +317,13 @@ def main():
     nanoplot_file = args.nanoplot_file  
     output_doc = args.output_doc
     output_email = args.output_email
-    meta_file = "/mnt/ccrsf-static/nanopore/LuigiFerrucci_CS035919_ONT-76cDNA_013024/Analysis5/LuigiFerrucci_CS035919_ONT-76cDNA_013024.metadata.txt"
-    summary_file = "summary_nanoplot.csv"
-    output_excel = "/mnt/ccrsf-static/nanopore/LuigiFerrucci_CS035919_ONT-76cDNA_013024/Analysis5/LuigiFerrucci_CS035919_ONT-76cDNA_013024.xlsx"
-    pycoqc_file = "pycoQC_report.tsv"
-    nanoplot_file = "reads_report.csv"  
-    output_doc = "/mnt/ccrsf-static/nanopore/LuigiFerrucci_CS035919_ONT-76cDNA_013024/Analysis5/LuigiFerrucci_CS035919_ONT-76cDNA_013024.docx"
-    output_email = "/mnt/ccrsf-static/nanopore/LuigiFerrucci_CS035919_ONT-76cDNA_013024/Analysis5/LuigiFerrucci_CS035919_ONT-76cDNA_013024_email.docx"
-
+    # meta_file = "/mnt/ccrsf-static/nanopore/LuigiFerrucci_CS035919_ONT-76cDNA_013024/Analysis5/LuigiFerrucci_CS035919_ONT-76cDNA_013024.metadata.txt"
+    # summary_file = "summary_nanoplot.csv"
+    # output_excel = "/mnt/ccrsf-static/nanopore/LuigiFerrucci_CS035919_ONT-76cDNA_013024/Analysis5/LuigiFerrucci_CS035919_ONT-76cDNA_013024.xlsx"
+    # pycoqc_file = "pycoQC_report.tsv"
+    # nanoplot_file = "reads_report.csv"  
+    # output_doc = "/mnt/ccrsf-static/nanopore/LuigiFerrucci_CS035919_ONT-76cDNA_013024/Analysis5/LuigiFerrucci_CS035919_ONT-76cDNA_013024.docx"
+    # output_email = "/mnt/ccrsf-static/nanopore/LuigiFerrucci_CS035919_ONT-76cDNA_013024/Analysis5/LuigiFerrucci_CS035919_ONT-76cDNA_013024_email.docx"
 
     rawdata, project_name, library, reference = load_configuration()
 
