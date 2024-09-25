@@ -13,7 +13,7 @@ The ONT QC pipeline is designed to handle the following tasks:
 
 ## Pipeline Components
 
-### Wrapper Script (`ont_qc_wrapper.py`)
+### Wrapper Script (`ontqc_cron.py`)
 
 This Python script serves as a wrapper to automate the pipeline's execution. It performs the following key tasks:
 
