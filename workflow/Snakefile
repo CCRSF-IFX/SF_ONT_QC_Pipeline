@@ -8,7 +8,7 @@ kraken2 = "/mnt/ccrsf-ifx/Software/tools/kraken2/2.0.7/bin/kraken2"
 kraken2db = "/mnt/ccrsf-ifx/RefGenomes/Kraken2/Kraken2_Complete_0120"
 multiqc = "/mnt/ccrsf-ifx/Software/tools/Anaconda/3.8/bin/multiqc"
 pythonpath = "/mnt/ccrsf-ifx/Software/scripts/.worktree/ontPipelineQumulo/bin/currentsnake/nanopore/qc/oel8/python_script"
-pythonscript = "/mnt/ccrsf-static/Analysis/chenx3/ONT_QC/workflow/scripts"
+pythonscript = "/mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/nanopore/qc/scripts"
 
 # Configuration from config file
 rawdata = config.rawdata
@@ -292,7 +292,7 @@ rule meta2json:
     params: batch="--partition=norm --nodes=1 --ntasks=4 --mem=8gb --time=100:00:00"
     shell:
         """
-        cd {oneup}; python {pythonscript}/run_meta2json.py -m {input.metadata} -af {project_name}  -p {project_name} -a {archive} --skipDME
+        cd {oneup}; python {pythonscript}/run_meta2json_ont.py -m {input.metadata} -af {project_name}  -p {project_name} -a {archive} --skipDME
         if ls dm_register_directory.sh; then
             echo "meta2json is completed" >{output}
         fi
@@ -329,3 +329,6 @@ rule copy:
         cp {input.multiqcfile} /mnt/ccrsf-ifx/Report_archive/report_archive_ont/{project_name}/ && echo "copy {input.multiqcfile} successfully" >>{output}
         cp {input.email} /mnt/ccrsf-ifx/Report_archive/report_archive_ont/{project_name}/ && echo "copy {input.email} successfully" >>{output}
         """
+
+onsuccess:
+    shell('''python {pythonscript}/ont_middleman.py")
